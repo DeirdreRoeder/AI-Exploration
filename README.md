@@ -17,6 +17,11 @@ reader into your approved Python environment:
 python -m pip install -r requirements.txt
 ```
 
+If `python` is not on your PowerShell PATH, replace `python` in these commands
+with the call operator and your interpreter path, for example
+`& "C:\ProgramData\anaconda3\python.exe"`. The selected interpreter on the
+machine used to develop this project had `openpyxl` installed already.
+
 ## Monthly update
 
 Save the monthly workbook, then provide its path and exact worksheet name. For
