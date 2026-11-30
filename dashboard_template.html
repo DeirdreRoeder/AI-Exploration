@@ -1,0 +1,349 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Auto loss severity and trend</title>
+<style>
+body{font-family:Segoe UI,Arial,sans-serif;color:#1b2b42;background:#f3f6fa;margin:0;line-height:1.5}
+main{max-width:1120px;margin:32px auto;padding:0 24px}h1{font-size:30px;margin:0}h2{font-size:24px;margin:0 0 8px}h3{font-size:20px;margin:0 0 10px}
+.subtitle,.small{color:#51647c}.small{font-size:13px}section{background:white;border:1px solid #dce4ef;border-radius:10px;padding:20px;margin:16px 0}
+.callout{border-left:4px solid #2455a4;background:#f0f5ff;padding:12px 16px}
+.warning{border-left:4px solid #b66a00;background:#fff7e6;padding:10px 14px}
+.nav{display:flex;gap:12px;flex-wrap:wrap;margin:16px 0}.nav a{background:#2455a4;color:white;padding:8px 14px;border-radius:6px;text-decoration:none}
+.controls{display:flex;gap:24px;flex-wrap:wrap;align-items:end}.controls label{display:flex;flex-direction:column;min-width:220px;flex:1}
+.controls input{width:100%;margin:8px 0}.controls output{font-weight:600}.controls .range-summary{flex-basis:100%}
+svg{width:100%;height:auto}.axis{font-size:12px;fill:#51647c}.barlabel{font-size:12px;fill:#fff;font-weight:600;paint-order:stroke;stroke:#38434f;stroke-width:2px;stroke-linejoin:round}
+.axis,.barlabel,svg line,svg polyline{pointer-events:none}.datum{cursor:crosshair;pointer-events:all}.datum:hover,.datum:focus{filter:brightness(.82);outline:none;stroke:#182d4e;stroke-width:2px}
+.legend{display:flex;gap:16px;flex-wrap:wrap;font-size:13px;margin:8px 0}.key{display:inline-block;width:12px;height:12px;margin-right:5px;border-radius:2px}
+.tablewrap{overflow-x:auto}table{border-collapse:collapse;font-size:13px;width:100%;white-space:nowrap}th,td{padding:7px 10px;border-bottom:1px solid #e6ecf3;text-align:right}th{background:#f1f5fa}th:first-child,td:first-child{text-align:left}
+summary{cursor:pointer;font-weight:600;margin:12px 0}li{margin-bottom:7px}.fit-controls{display:flex;gap:16px;flex-wrap:wrap;margin:10px 0}.fit-controls label{font-size:14px}
+select{padding:5px;margin-left:5px}.empty{padding:14px;background:#f1f5fa}.error{background:#ffe9e8;color:#8a1b13;padding:12px}
+#tooltip{position:fixed;z-index:9999;max-width:min(400px,calc(100vw - 24px));background:#182d4e;color:white;border-radius:6px;padding:8px 10px;font-size:13px;box-shadow:0 2px 8px #0005;pointer-events:none;white-space:normal}
+#tooltip[hidden]{display:none}
+</style></head><body><main>
+<h1>Auto loss severity and experience-period trends</h1>
+<div class="subtitle">Policy year and occurrence year | __ACCOUNTING_PERIOD__ accounting period | Nominal dollars</div>
+<nav class="nav"><a href="#incurred">Incurred | PY</a><a href="#paid">Closed paid | PY</a><a href="#occurrence">Closed paid | OccurrenceYear</a></nav>
+<section><h2>How to use this dashboard</h2>
+<div class="callout">Each viewpoint has its own inclusive start and end sliders. Every chart, table and trend within that viewpoint updates to the selected years; the first and last five-year cohorts may be partial.</div>
+<p>Hover over a mark for details, use Tab to focus marks, or tap on a touchscreen. Expand the tables for exact values. Annual claim-count charts help assess the credibility of each year.</p>
+<p class="small">Incurred and paid use different populations. Incurred includes all statuses with positive incurred; paid includes closed claims with positive paid. Comparisons do not isolate payment development.</p>
+<p class="small">This standalone file contains individual incurred claim amounts and policy years, without claim identifiers, as well as precomputed aggregate statistics. Share only with authorized recipients.</p></section>
+<div id="views"></div>
+<noscript><section class="error">JavaScript must be enabled to use the year sliders and display the charts.</section></noscript>
+<section><h2>Methods and limitations</h2><ul>
+<li>Source: <code>__SOURCE_FILE__</code>, tab <code>__SOURCE_SHEET__</code>; <code>SUBLN_CD = AUT</code> (confirmed auto mapping). Policy year (PY) is <code>RE_TRTY_YR</code>; occurrence year is <code>OCC_YR</code>. Incurred requires <code>AO_UNL_INC_AMT &gt; 0</code>; paid requires <code>CLM_STS = C</code> and <code>AO_UNL_PD_AMT &gt; 0</code>.</li>
+<li>Trends use annual severity observations in the selected years. Linear trends are least-squares dollar changes per year; the displayed linear percentage divides that slope by the fitted severity in the first observed year. Exponential trends regress the natural logarithm of annual severity on calendar year; the annual rate is exp(slope) - 1. R-squared for exponential fits is on the log scale, not directly comparable to linear R-squared. The exponential curve is back-transformed without a bias adjustment.</li>
+<li>Equal-year fits give each observed year weight 1; claim-count-weighted fits give it the number of qualifying claims. Weighting median observations by count is a descriptive choice, not a precision or credibility model. Years with no qualifying claims are omitted, not treated as zero. Fits require at least two observed years; actual calendar-year gaps are preserved.</li>
+<li>Five-year summaries pool qualifying claims, not annual averages. Partially selected cohorts use exactly the selected years. Percentiles use linear interpolation at index (n-1) times p. The incurred box plot uses minimum-to-maximum whiskers, not 1.5-IQR whiskers; no losses are excluded as outliers. Loss bands exclude their lower endpoint and include their upper endpoint.</li>
+<li>This is a selected non-zero extract, not a complete claim or exposure population. Amounts are nominal, without inflation, changing-mix, exposure, or development adjustments. Annual counts are small, large claims can dominate, and recent incurred values include reserves that may change. Closed-only paid results exclude open claims and can be biased toward faster-closing claims. Claims can reopen. These descriptive fits are not automatically suitable as prospective pricing trend factors.</li>
+</ul></section></main>
+<div id="tooltip" role="tooltip" hidden></div>
+<template id="view-template">
+ <article class="view">
+  <section><h2 class="view-title"></h2><p class="view-description"></p>
+   <div class="controls">
+    <label>Start year: <output class="start-output"></output><input class="start-year" type="range" step="1"></label>
+    <label>End year: <output class="end-output"></output><input class="end-year" type="range" step="1"></label>
+    <div class="range-summary small" aria-live="polite"></div>
+   </div>
+  </section>
+  <section><h3 class="annual-title"></h3><p class="small">Annual mean and median, using only qualifying claims. Gaps represent years with no qualifying claims.</p><div class="mean-legend"></div><div class="annual-chart"></div><details><summary>Annual severity detail</summary><div class="annual-table tablewrap"></div></details></section>
+  <section><h3 class="count-title"></h3><p class="small">Qualifying claims in each observed year; years with no qualifying claims are shown as zero counts, not zero severity.</p><div class="count-chart"></div></section>
+  <section><h3 class="trend-title"></h3><p class="trend-summary small"></p><div class="trend-table tablewrap"></div>
+   <p class="small">Linear percentage uses the fitted value at the first observed year as its base and changes if the experience period changes. A dash means not estimable or a nonpositive fitted base. Exponential R-squared is calculated on log severity.</p>
+   <details><summary>Compare start years at the selected end year</summary><p class="small">The selected period is compared with the last 5, 10 and 15 calendar years, clipped to the selected start. Empty years are omitted from fits; observed years and claim counts are shown.</p><div class="sensitivity-table tablewrap"></div></details>
+   <div class="fit-controls"><label>Trend plot measure <select class="fit-measure"><option value="mean">Mean</option><option value="median">Median</option></select></label><label>Trend plot weighting <select class="fit-weight"><option value="equal">Equal years</option><option value="claims">Claim count</option></select></label></div>
+   <p class="small">Hover or focus an observed point to see both fitted values for that year.</p><div class="trend-legend"></div><div class="trend-chart"></div>
+  </section>
+  <section><h3 class="cohort-title"></h3><p class="small">Mean and median of qualifying claims. Partial first and last cohorts show their selected calendar-year bounds.</p><div class="mean-legend"></div><div class="cohort-chart"></div><details><summary>Five-year severity and percentile detail</summary><div class="cohort-table tablewrap"></div></details></section>
+  <section class="box-section" hidden><h3>Five-year box and whisker plot | Incurred severity | PY</h3><p class="small">Linear dollar scale. Each blue dot represents a positive-incurred claim; horizontal placement is jittered and has no numeric meaning. Some dots may overlap. Boxes span the 25th to 75th percentiles, with a line at the median; whiskers show the minimum and maximum. Large losses remain included. Partial cohorts reflect the selected years. Hover or focus dots for details.</p><div class="box-chart"></div><details><summary>Box plot detail</summary><div class="box-table tablewrap"></div></details></section>
+  <section><h3 class="band-title"></h3><p class="small">Claim shares by loss band for the selected cohort portions. Bands exclude their lower endpoint and include their upper endpoint.</p><div class="band-legend"></div><div class="band-chart"></div><details><summary>Loss band detail</summary><div class="band-table tablewrap"></div></details></section>
+  <section><h3 class="percentile-title"></h3><p class="small">Selected cohort percentiles on a linear dollar scale. Hover or focus points for exact values.</p><div class="percentile-legend"></div><div class="percentile-chart"></div></section>
+ </article>
+</template>
+<script id="incurred-claim-data" type="application/json">__INCURRED_CLAIM_DATA__</script>
+<script id="incurred-box-data" type="application/json">__INCURRED_BOX_DATA__</script>
+<script id="dashboard-data" type="application/json">__DASHBOARD_DATA__</script>
+<script>
+(() => {
+  'use strict';
+  const data = JSON.parse(document.getElementById('dashboard-data').textContent);
+  const incurredClaims = JSON.parse(document.getElementById('incurred-claim-data').textContent);
+  const incurredBoxData = new Map(JSON.parse(document.getElementById('incurred-box-data').textContent).map(r=>[r.from+'-'+r.to,r]));
+  const NS = 'http://www.w3.org/2000/svg';
+  const fmtMoney = new Intl.NumberFormat('en-US',{style:'currency',currency:'USD',maximumFractionDigits:0});
+  const fmtPct = new Intl.NumberFormat('en-US',{minimumFractionDigits:1,maximumFractionDigits:1});
+  const meanColors = ['#2455a4','#dd8c23'];
+  const bandColors = ['#a9c5e8','#5f95d1','#2878a0','#ec9a42','#a6414a','#652d91'];
+  const bandLabels = ['>$0-$250k','>$250k-$1m','>$1m-$5m','>$5m-$10m','>$10m-$25m','>$25m'];
+  const qFields = ['p25','median','p75','p90'];
+  const qLabels = ['25th','Median','75th','90th'];
+  const qColors = ['#75879e','#2455a4','#00a08a','#c16c13'];
+  const money = n => fmtMoney.format(n);
+  const pct = n => fmtPct.format(n) + '%';
+  const f = n => Number(n.toFixed(2));
+  const labelRange = r => r.from === r.to ? String(r.from) : r.from + '-' + r.to;
+  const niceStep = v => { if(!(v>0)) return 1; const p=Math.pow(10,Math.floor(Math.log10(v))); const m=v/p; return (m<=1?1:m<=2?2:m<=5?5:10)*p; };
+  const shortMoney = v => {
+    const sign=v<0?'-':''; const n=Math.abs(v);
+    if(n>=1000000) return sign+'$'+Number((n/1000000).toFixed(2))+'m';
+    if(n>=1000) return sign+'$'+Number((n/1000).toFixed(2))+'k';
+    return sign+'$'+Number(n.toFixed(2));
+  };
+  function node(tag, attrs, text) {
+    const e=document.createElementNS(NS,tag);
+    Object.entries(attrs||{}).forEach(([k,v])=>e.setAttribute(k,String(v)));
+    if(text!==undefined) e.textContent=text;
+    return e;
+  }
+  function chart(w,h,description) { return node('svg',{viewBox:`0 0 ${w} ${h}`,role:'group','aria-label':description}); }
+  function label(svg,x,y,text,anchor='middle',className='axis') { svg.append(node('text',{x:f(x),y:f(y),'text-anchor':anchor,class:className},text)); }
+  function line(svg,x1,y1,x2,y2) { svg.append(node('line',{x1:f(x1),y1:f(y1),x2:f(x2),y2:f(y2),stroke:'#dce4ef'})); }
+  function datum(svg,tag,attrs,tip) {
+    const el=node(tag,{...attrs,class:'datum',tabindex:'0',role:'img','aria-label':tip,'data-tip':tip});
+    el.append(node('title',{},tip)); svg.append(el); return el;
+  }
+  function legend(host,items) {
+    const wrap=document.createElement('div'); wrap.className='legend';
+    for(const [color,text] of items) { const span=document.createElement('span'); const i=document.createElement('i'); i.className='key'; i.style.background=color; span.append(i,document.createTextNode(text)); wrap.append(span); }
+    host.replaceChildren(wrap);
+  }
+  function table(host,headers,rows) {
+    const t=document.createElement('table'), head=document.createElement('thead'), hr=document.createElement('tr');
+    for(const h of headers) {const th=document.createElement('th');th.textContent=h;hr.append(th);}
+    head.append(hr);t.append(head);
+    const body=document.createElement('tbody');
+    for(const row of rows) {const tr=document.createElement('tr');for(const v of row){const td=document.createElement('td');td.textContent=String(v);tr.append(td);}body.append(tr);}
+    t.append(body);host.replaceChildren(t);
+  }
+  function empty(host,message) { const p=document.createElement('p');p.className='empty';p.textContent=message;host.replaceChildren(p); }
+  function yAxis(svg,left,top,width,height,min,max,asMoney=true) {
+    const step=niceStep((max-min)/5);
+    const lo=Math.floor(min/step)*step, hi=Math.ceil(max/step)*step;
+    const high=hi===lo?lo+step:hi;
+    const map=v=>top+height*(1-(v-lo)/(high-lo));
+    for(let i=0;i<=Math.round((high-lo)/step);i++) {
+      const value=lo+i*step, y=map(value);
+      line(svg,left,y,left+width,y); label(svg,left-10,y+4,asMoney?shortMoney(value):String(Math.round(value)),'end');
+    }
+    return map;
+  }
+  function yearX(year,start,end,left,width) { return end===start?left+width/2:left+width*(year-start)/(end-start); }
+  function yearAxis(svg,start,end,left,width,y) {
+    const ticks=[]; const span=end-start; const count=Math.min(span,5);
+    if(count===0) ticks.push(start); else for(let i=0;i<=count;i++) ticks.push(Math.round(start+span*i/count));
+    [...new Set(ticks)].forEach(year=>label(svg,yearX(year,start,end,left,width),y,String(year)));
+  }
+  function polyline(svg,points,color,dash) {
+    if(points.length<2) return;
+    svg.append(node('polyline',{points:points.map(p=>`${f(p[0])},${f(p[1])}`).join(' '),fill:'none',stroke:color,'stroke-width':2.5,...(dash?{'stroke-dasharray':dash}:{})}));
+  }
+  function annualChart(rows,start,end,name) {
+    const svg=chart(1050,320,'Annual mean and median '+name), L=70,T=20,W=940,H=240;
+    const y=yAxis(svg,L,T,W,H,0,Math.max(...rows.map(r=>Math.max(r.mean,r.median))));
+    yearAxis(svg,start,end,L,W,282);
+    ['mean','median'].forEach((field,j)=>{
+      let points=[],previous=null;
+      for(const r of rows) {
+        if(previous!==null && r.year!==previous+1) {polyline(svg,points,meanColors[j]);points=[];}
+        points.push([yearX(r.year,start,end,L,W),y(r[field])]);previous=r.year;
+      }
+      polyline(svg,points,meanColors[j]);
+    });
+    for(const r of rows) {
+      const x=yearX(r.year,start,end,L,W), tip=`${r.year}, ${name}: mean ${money(r.mean)}; median ${money(r.median)}; ${r.n} claims`;
+      ['mean','median'].forEach((field,j)=>datum(svg,'circle',{cx:f(x),cy:f(y(r[field])),r:5,fill:meanColors[j]},tip));
+    }
+    return svg;
+  }
+  function countChart(rows,start,end,name) {
+    const svg=chart(1050,205,'Annual qualifying claim counts: '+name), L=70,T=20,W=940,H=125;
+    const y=yAxis(svg,L,T,W,H,0,Math.max(...rows.map(r=>r.n)),false);yearAxis(svg,start,end,L,W,168);
+    const bw=Math.min(22,W/(end-start+1)*0.7);
+    for(const r of rows) {const x=yearX(r.year,start,end,L,W), top=y(r.n);datum(svg,'rect',{x:f(x-bw/2),y:f(top),width:f(bw),height:f(y(0)-top),fill:'#6688ae'},`${r.year}, ${name}: ${r.n} qualifying claims`);}
+    return svg;
+  }
+  function cohortChart(rows,name) {
+    const svg=chart(1050,350,'Five-year mean and median '+name),L=65,T=20,W=955,H=255,slot=W/rows.length;
+    const y=yAxis(svg,L,T,W,H,0,Math.max(...rows.map(r=>Math.max(r.mean,r.median))));
+    rows.forEach((r,i)=>{
+      ['mean','median'].forEach((field,j)=>{const x=L+i*slot+slot*.20+j*slot*.30,top=y(r[field]);datum(svg,'rect',{x:f(x),y:f(top),width:f(slot*.25),height:f(y(0)-top),fill:meanColors[j]},`${labelRange(r)}, ${name} ${field}: ${money(r[field])}; ${r.n} claims`);});
+      const x=L+(i+.5)*slot;label(svg,x,293,labelRange(r));label(svg,x,310,'n='+r.n);
+    });
+    return svg;
+  }
+  function boxChart(rows,name) {
+    const svg=chart(1050,390,'Five-year box and whisker plot on a linear dollar scale: '+name),L=85,T=20,W=895,H=290,slot=W/rows.length;
+    const y=yAxis(svg,L,T,W,H,0,Math.max(...rows.map(r=>r.max)));
+    rows.forEach((r,i)=>{
+      const x=L+(i+.5)*slot, width=Math.min(48,slot*.48), cap=width*.6;
+      const segment=(x1,y1,x2,y2)=>svg.append(node('line',{x1:f(x1),y1:f(y1),x2:f(x2),y2:f(y2),stroke:'#2455a4','stroke-width':2}));
+      segment(x,y(r.max),x,y(r.min));
+      segment(x-cap/2,y(r.max),x+cap/2,y(r.max));
+      segment(x-cap/2,y(r.min),x+cap/2,y(r.min));
+      svg.append(node('rect',{x:f(x-width/2),y:f(y(r.p75)),width:f(width),height:f(Math.max(1,y(r.p25)-y(r.p75))),fill:'#e5edf5',stroke:'#2455a4','stroke-width':2}));
+      segment(x-width/2,y(r.median),x+width/2,y(r.median));
+      const tip=`${labelRange(r)}, ${name}: minimum ${money(r.min)}; 25th ${money(r.p25)}; median ${money(r.median)}; 75th ${money(r.p75)}; maximum ${money(r.max)}; ${r.n} claims`;
+      datum(svg,'rect',{x:f(x-slot*.4),y:T,width:f(slot*.8),height:H,fill:'transparent'},tip);
+      r.claims.forEach((claim,j)=>{
+        const offset=(((j*0.618033988749895)%1)-.5)*slot*.72;
+        datum(svg,'circle',{cx:f(x+offset),cy:f(y(claim.loss)),r:3,fill:'#278bc2','fill-opacity':'.75',stroke:'#fff','stroke-width':'.5'},`${labelRange(r)}, ${name}: policy year ${claim.year}; incurred ${money(claim.loss)}`);
+      });
+      label(svg,x,330,labelRange(r));label(svg,x,347,'n='+r.n);
+    });
+    return svg;
+  }
+  function bandChart(rows,name) {
+    const svg=chart(1050,70+rows.length*42,'Claim distribution by loss band: '+name),L=145,W=800;
+    for(let t=0;t<=100;t+=20){const x=L+W*t/100;line(svg,x,20,x,30+rows.length*42);label(svg,x,55+rows.length*42,t+'%');}
+    rows.forEach((r,i)=>{
+      const y=25+i*42;let x=L;label(svg,132,y+21,`${labelRange(r)} (n=${r.n})`,'end');
+      r.bands.forEach((n,j)=>{
+        const width=W*n/r.n, percentage=100*n/r.n;
+        if(n>0){datum(svg,'rect',{x:f(x),y,width:f(width),height:29,fill:bandColors[j]},`${labelRange(r)}, ${name}, ${bandLabels[j]}: ${n} claims (${pct(percentage)})`);if(width>=60)label(svg,x+width/2,y+20,pct(percentage),'middle','barlabel');}
+        x+=width;
+      });
+    });
+    return svg;
+  }
+  function percentileChart(rows,name) {
+    const svg=chart(1050,320,'Severity percentiles: '+name),L=85,T=20,W=895,H=220,slot=W/rows.length;
+    const y=yAxis(svg,L,T,W,H,0,Math.max(...rows.map(r=>r.p90)));
+    qFields.forEach((field,j)=>polyline(svg,rows.map((r,i)=>[L+slot*(i+.5),y(r[field])]),qColors[j]));
+    rows.forEach((r,i)=>{
+      const x=L+slot*(i+.5),tip=`${labelRange(r)}, ${name}: 25th ${money(r.p25)}; median ${money(r.median)}; 75th ${money(r.p75)}; 90th ${money(r.p90)}; ${r.n} claims`;
+      qFields.forEach((field,j)=>datum(svg,'circle',{cx:f(x),cy:f(y(r[field])),r:5,fill:qColors[j]},tip));label(svg,x,263,labelRange(r));
+    });
+    return svg;
+  }
+  function fit(rows,field,weighting,logarithmic) {
+    if(rows.length<2) return null;
+    const vals=rows.map(r=>({x:r.year,y:logarithmic?Math.log(r[field]):r[field],w:weighting==='claims'?r.n:1}));
+    if(vals.some(v=>!Number.isFinite(v.y)||v.w<=0)) return null;
+    const sw=vals.reduce((s,v)=>s+v.w,0), xbar=vals.reduce((s,v)=>s+v.w*v.x,0)/sw, ybar=vals.reduce((s,v)=>s+v.w*v.y,0)/sw;
+    const xx=vals.reduce((s,v)=>s+v.w*(v.x-xbar)**2,0);
+    if(!(xx>0)) return null;
+    const slope=vals.reduce((s,v)=>s+v.w*(v.x-xbar)*(v.y-ybar),0)/xx;
+    const model=x=>{const z=ybar+slope*(x-xbar);return logarithmic?Math.exp(z):z;};
+    const ssTotal=vals.reduce((s,v)=>s+v.w*(v.y-ybar)**2,0);
+    const ssErr=vals.reduce((s,v)=>s+v.w*(v.y-(ybar+slope*(v.x-xbar)))**2,0);
+    const r2=ssTotal>1e-20?1-ssErr/ssTotal:null;
+    const annual=logarithmic?100*Math.expm1(slope):null;
+    if(!Number.isFinite(slope)||!Number.isFinite(model(rows[0].year))||!Number.isFinite(model(rows[rows.length-1].year))||(logarithmic&&!Number.isFinite(annual))) return null;
+    return {slope,model,r2,annual};
+  }
+  function fitTable(rows) {
+    const out=[];
+    for(const field of ['mean','median']) for(const weight of ['equal','claims']) {
+      const linear=fit(rows,field,weight,false), exponential=fit(rows,field,weight,true);
+      const base=linear?linear.model(rows[0].year):null;
+      out.push([field==='mean'?'Mean':'Median',weight==='equal'?'Equal years':'Claim count',linear?money(linear.slope):'—',base>0?pct(100*linear.slope/base):'—',linear&&linear.r2!==null?linear.r2.toFixed(3):'—',exponential?pct(exponential.annual):'—',exponential&&exponential.r2!==null?exponential.r2.toFixed(3):'—']);
+    }
+    return out;
+  }
+  function sensitivityRows(rows,start,end) {
+    const windows=[{from:start,label:'Selected'}];
+    for(const span of [5,10,15]) {
+      const from=Math.max(start,end-span+1);
+      if(!windows.some(w=>w.from===from)) windows.push({from,label:'Last '+span+' years'});
+    }
+    const result=[];
+    for(const window of windows) {
+      const sample=rows.filter(r=>r.year>=window.from&&r.year<=end), count=sample.reduce((s,r)=>s+r.n,0);
+      for(const row of fitTable(sample)) result.push([`${window.label}: ${window.from}-${end}`,sample.length,count,row[0],row[1],row[2],row[5]]);
+    }
+    return result;
+  }
+  function trendChart(rows,start,end,name,field,weighting) {
+    const linear=fit(rows,field,weighting,false), exponential=fit(rows,field,weighting,true);
+    if(!linear||!exponential) return null;
+    const first=rows[0].year,last=rows[rows.length-1].year, years=[];
+    for(let yr=first;yr<=last;yr++) years.push(yr);
+    const values=[...rows.map(r=>r[field]),...years.map(y=>linear.model(y)),...years.map(y=>exponential.model(y))];
+    if(values.some(v=>!Number.isFinite(v))) return null;
+    const svg=chart(1050,320,'Linear and exponential fit: '+name),L=70,T=20,W=940,H=240;
+    const y=yAxis(svg,L,T,W,H,Math.min(0,...values),Math.max(...values));
+    yearAxis(svg,start,end,L,W,282);
+    polyline(svg,years.map(yr=>[yearX(yr,start,end,L,W),y(linear.model(yr))]),'#008674','7 4');
+    polyline(svg,years.map(yr=>[yearX(yr,start,end,L,W),y(exponential.model(yr))]),'#a548a2','3 4');
+    rows.forEach(r=>datum(svg,'circle',{cx:f(yearX(r.year,start,end,L,W)),cy:f(y(r[field])),r:5,fill:'#2455a4'},`${r.year}, ${name}: observed ${field} ${money(r[field])}; linear fit ${money(linear.model(r.year))}; exponential fit ${money(exponential.model(r.year))}; ${r.n} claims`));
+    return svg;
+  }
+  function selectedCohorts(dataset,start,end) {
+    const map=new Map(dataset.windows.map(r=>[r.from+'-'+r.to,r])), result=[];
+    for(let cohortEnd=Math.ceil(start/5)*5;cohortEnd-4<=end;cohortEnd+=5) {
+      const from=Math.max(start,cohortEnd-4), to=Math.min(end,cohortEnd);
+      if(from<=to) {const r=map.get(from+'-'+to);if(r) result.push(r);}
+    }
+    return result;
+  }
+  function buildView(id,dataset,description) {
+    const frag=document.getElementById('view-template').content.cloneNode(true), view=frag.querySelector('.view');
+    view.id=id; view.querySelector('.view-title').textContent=dataset.name; view.querySelector('.view-description').textContent=description;
+    if(id==='incurred') view.querySelector('.box-section').hidden=false;
+    const start=view.querySelector('.start-year'),end=view.querySelector('.end-year');
+    for(const input of [start,end]) {input.min=String(dataset.start);input.max=String(dataset.end);}
+    start.value=String(dataset.start);end.value=String(dataset.end);
+    start.setAttribute('aria-label',dataset.name+' start year');end.setAttribute('aria-label',dataset.name+' end year');
+    const titles={'annual-title':'Annual mean and median','count-title':'Annual qualifying claim counts','trend-title':'Linear and exponential trends','cohort-title':'Five-year mean and median','band-title':'Distribution by loss band','percentile-title':'Severity percentiles'};
+    Object.entries(titles).forEach(([cls,title])=>{view.querySelector('.'+cls).textContent=title+' | '+dataset.name;});
+    view.querySelectorAll('.mean-legend').forEach(el=>legend(el,[[meanColors[0],'Mean'],[meanColors[1],'Median']]));
+    legend(view.querySelector('.band-legend'),bandLabels.map((s,i)=>[bandColors[i],s]));
+    legend(view.querySelector('.percentile-legend'),qLabels.map((s,i)=>[qColors[i],s]));
+    legend(view.querySelector('.trend-legend'),[['#2455a4','Observed annual severity'],['#008674','Linear fit'],['#a548a2','Exponential fit']]);
+    function render() {
+      try {
+        const from=Number(start.value),to=Number(end.value);
+        view.querySelector('.start-output').textContent=from;view.querySelector('.end-output').textContent=to;
+        const annual=dataset.annual.filter(r=>r.year>=from&&r.year<=to), cohorts=selectedCohorts(dataset,from,to);
+        const boxes=id==='incurred'?cohorts.map(r=>{const bounds=incurredBoxData.get(r.from+'-'+r.to);if(!bounds)throw new Error('Missing box plot statistics for '+labelRange(r)+'.');const claims=incurredClaims.filter(c=>c.year>=r.from&&c.year<=r.to);if(claims.length!==r.n)throw new Error('Box plot claim counts do not reconcile for '+labelRange(r)+'.');return {...r,...bounds,claims};}):[];
+        const claimCount=annual.reduce((s,r)=>s+r.n,0), cohortCount=cohorts.reduce((s,r)=>s+r.n,0);
+        if(claimCount!==cohortCount) throw new Error('Selected cohort counts do not reconcile with annual counts.');
+        view.querySelector('.range-summary').textContent=`Selected ${from}-${to}: ${annual.length} observed years, ${claimCount} qualifying claims.`;
+        const trendSummary=view.querySelector('.trend-summary');
+        trendSummary.textContent=annual.length>=2?`Fits use ${annual.length} observed years (${annual[0].year}-${annual[annual.length-1].year}) and ${claimCount} claims. Missing years remain calendar gaps.`:'At least two observed years are required to estimate a trend.';
+        const hosts=['annual-chart','count-chart','cohort-chart','band-chart','percentile-chart'];
+        if(id==='incurred') hosts.push('box-chart');
+        if(!annual.length) hosts.forEach(c=>empty(view.querySelector('.'+c),'No qualifying claims in the selected years.'));
+        else {
+          view.querySelector('.annual-chart').replaceChildren(annualChart(annual,from,to,dataset.name));
+          view.querySelector('.count-chart').replaceChildren(countChart(annual,from,to,dataset.name));
+          view.querySelector('.cohort-chart').replaceChildren(cohortChart(cohorts,dataset.name));
+          view.querySelector('.band-chart').replaceChildren(bandChart(cohorts,dataset.name));
+          view.querySelector('.percentile-chart').replaceChildren(percentileChart(cohorts,dataset.name));
+          if(id==='incurred') view.querySelector('.box-chart').replaceChildren(boxChart(boxes,dataset.name));
+        }
+        table(view.querySelector('.annual-table'),['Year','Claims','Total','Mean','Median'],annual.map(r=>[r.year,r.n,money(r.total),money(r.mean),money(r.median)]));
+        table(view.querySelector('.cohort-table'),['Years','Claims','Total','Mean','Median','25th','75th','90th','Top 3 share'],cohorts.map(r=>[labelRange(r),r.n,money(r.total),money(r.mean),money(r.median),money(r.p25),money(r.p75),money(r.p90),pct(100*r.top3)]));
+        if(id==='incurred') table(view.querySelector('.box-table'),['Years','Claims','Minimum','25th','Median','75th','Maximum'],boxes.map(r=>[labelRange(r),r.n,money(r.min),money(r.p25),money(r.median),money(r.p75),money(r.max)]));
+        table(view.querySelector('.band-table'),['Years','Claims',...bandLabels,'Share of dollars >$5m'],cohorts.map(r=>[labelRange(r),r.n,...r.bands.map(n=>`${n} (${pct(100*n/r.n)})`),pct(100*r.over5share)]));
+        table(view.querySelector('.trend-table'),['Severity','Weighting','Linear $/year','Linear % of start fit/year','Linear R-squared','Exponential %/year','Exponential log R-squared'],fitTable(annual));
+        table(view.querySelector('.sensitivity-table'),['Experience period','Observed years','Claims','Severity','Weighting','Linear $/year','Exponential %/year'],sensitivityRows(annual,from,to));
+        const plot=trendChart(annual,from,to,dataset.name,view.querySelector('.fit-measure').value,view.querySelector('.fit-weight').value);
+        if(plot) view.querySelector('.trend-chart').replaceChildren(plot);else empty(view.querySelector('.trend-chart'),'The trend plot requires at least two observed years and estimable fits.');
+      } catch(err) {
+        for(const cls of ['annual-chart','count-chart','trend-chart','cohort-chart','box-chart','band-chart','percentile-chart','annual-table','trend-table','sensitivity-table','cohort-table','box-table','band-table']) view.querySelector('.'+cls).replaceChildren();
+        const alert=document.createElement('p');alert.className='error';alert.setAttribute('role','alert');alert.textContent='Unable to update this viewpoint: '+err.message;
+        view.querySelector('.range-summary').replaceChildren(alert);
+      }
+    }
+    start.addEventListener('input',()=>{document.getElementById('tooltip').hidden=true;if(Number(start.value)>Number(end.value))end.value=start.value;render();});
+    end.addEventListener('input',()=>{document.getElementById('tooltip').hidden=true;if(Number(end.value)<Number(start.value))start.value=end.value;render();});
+    view.querySelector('.fit-measure').addEventListener('change',render);view.querySelector('.fit-weight').addEventListener('change',render);
+    document.getElementById('views').append(frag);render();
+  }
+  buildView('incurred',data.incurred,`${data.incurred.count} auto records with positive incurred, across all claim statuses. Non-positive incurred records are excluded.`);
+  buildView('paid',data.paidPY,`${data.paidPY.count} closed auto records with positive paid loss, grouped by policy year. Recent closed-only experience can be incomplete.`);
+  buildView('occurrence',data.paidOccurrence,`${data.paidOccurrence.count} closed auto records with positive paid loss, grouped by OCC_YR. Recent closed-only experience can be incomplete.`);
+  const box=document.getElementById('tooltip');let active=null;
+  const target=e=>e.target instanceof Element?e.target.closest('[data-tip]'):null;
+  function place(x,y) {const pad=12;box.style.left=Math.max(pad,Math.min(x+14,window.innerWidth-box.offsetWidth-pad))+'px';box.style.top=Math.max(pad,Math.min(y+14,window.innerHeight-box.offsetHeight-pad))+'px';}
+  function show(el,x,y) {active=el;box.textContent=el.getAttribute('data-tip');box.hidden=false;place(x,y);}
+  document.addEventListener('pointerover',e=>{const el=target(e);if(el)show(el,e.clientX,e.clientY);});
+  document.addEventListener('pointermove',e=>{const el=target(e);if(el){if(el!==active||box.hidden)show(el,e.clientX,e.clientY);else place(e.clientX,e.clientY);}});
+  document.addEventListener('pointerout',e=>{const el=target(e);if(el&&el===active&&!el.contains(e.relatedTarget)){box.hidden=true;active=null;}});
+  document.addEventListener('focusin',e=>{const el=target(e);if(el){const r=el.getBoundingClientRect();show(el,r.left+r.width/2,r.top+r.height/2);}});
+  document.addEventListener('focusout',e=>{const el=target(e);if(el&&el===active){box.hidden=true;active=null;}});
+  document.addEventListener('click',e=>{const el=target(e);if(el){const r=el.getBoundingClientRect();show(el,r.left+r.width/2,r.top+r.height/2);}});
+  document.addEventListener('keydown',e=>{if(e.key==='Escape'){box.hidden=true;active=null;}});
+})();
+</script></body></html>
