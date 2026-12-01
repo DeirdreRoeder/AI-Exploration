@@ -211,7 +211,7 @@ select{padding:5px;margin-left:5px}.empty{padding:14px;background:#f1f5fa}.error
     qFields.forEach((field,j)=>polyline(svg,rows.map((r,i)=>[L+slot*(i+.5),y(r[field])]),qColors[j]));
     rows.forEach((r,i)=>{
       const x=L+slot*(i+.5),tip=`${labelRange(r)}, ${name}: 25th ${money(r.p25)}; median ${money(r.median)}; 75th ${money(r.p75)}; 90th ${money(r.p90)}; ${r.n} claims`;
-      qFields.forEach((field,j)=>datum(svg,'circle',{cx:f(x),cy:f(y(r[field])),r:5,fill:qColors[j]},tip));label(svg,x,263,labelRange(r));
+      qFields.forEach((field,j)=>datum(svg,'circle',{cx:f(x),cy:f(y(r[field])),r:5,fill:qColors[j]},tip));label(svg,x,263,labelRange(r));label(svg,x,280,'n='+r.n);
     });
     return svg;
   }
@@ -347,3 +347,4 @@ select{padding:5px;margin-left:5px}.empty{padding:14px;background:#f1f5fa}.error
   document.addEventListener('keydown',e=>{if(e.key==='Escape'){box.hidden=true;active=null;}});
 })();
 </script></body></html>
+

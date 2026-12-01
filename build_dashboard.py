@@ -23,6 +23,10 @@ REQUIRED = (
 )
 BAND_LIMITS = (250_000, 1_000_000, 5_000_000, 10_000_000, 25_000_000)
 
+INPUT_FILE = r"T:\Home\act_dpt\COMMON\PRICING\_NON ZERO\non-zero 2026-11.xlsx"
+INPUT_SHEET = "non-zero 2026-11"
+OUTPUT_FILE = "output/auto_dashboard_2026-11.html"
+
 
 def number(value, field, row):
     if isinstance(value, bool) or not isinstance(value, (int, float)):
@@ -214,9 +218,12 @@ def write_output(path, content, force):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("workbook", type=Path, help="Monthly XLSX extract")
-    parser.add_argument("--sheet", required=True, help="Exact worksheet name")
-    parser.add_argument("--output", required=True, type=Path, help="HTML dashboard output path")
+    parser.add_argument("workbook", type=Path, nargs="?", default=INPUT_FILE,
+                        help=f"Monthly XLSX extract (default: {INPUT_FILE})")
+    parser.add_argument("--sheet", required=False, default=INPUT_SHEET,
+                        help=f"Exact worksheet name (default: {INPUT_SHEET})")
+    parser.add_argument("--output", type=Path, default=OUTPUT_FILE,
+                        help=f"HTML dashboard output path (default: {OUTPUT_FILE})")
     parser.add_argument("--force", action="store_true", help="Replace an existing output file")
     args = parser.parse_args(argv)
     if args.output.resolve() in {args.workbook.resolve(), TEMPLATE.resolve(), Path(__file__).resolve()}:
