@@ -1,4 +1,4 @@
-"""Build a standalone AUTO severity dashboard from a monthly Excel extract."""
+﻿"""Build a standalone AUTO severity dashboard from a monthly Excel extract."""
 
 import argparse
 import bisect
@@ -18,14 +18,14 @@ from openpyxl.utils.exceptions import InvalidFileException
 
 TEMPLATE = Path(__file__).with_name("dashboard_template.html")
 REQUIRED = (
-    "SUBLN_CD", "AO_UNL_INC_AMT", "AO_UNL_PD_AMT", "RE_TRTY_YR",
-    "OCC_YR", "CLM_STS", "AMTH", "AYR",
+    "AO_UNL_INC_AMT", "AO_UNL_PD_AMT", "RE_TRTY_YR",
+    "OCC_YR", "CLM_STS", "AMTH", "AYR", "GLL_LINE", "BUSINESS_SEGMENT_CD",
 )
 BAND_LIMITS = (250_000, 1_000_000, 5_000_000, 10_000_000, 25_000_000)
 
 INPUT_FILE = r"T:\Home\act_dpt\COMMON\PRICING\_NON ZERO\non-zero 2026-11.xlsx"
 INPUT_SHEET = "non-zero 2026-11"
-OUTPUT_FILE = "output/auto_dashboard_2026-11.html"
+OUTPUT_FILE = "output/GLL_Severity_Dashboard_2026.11.html"
 
 
 def number(value, field, row):
@@ -73,8 +73,8 @@ def read_claims(path, sheet_name):
                 position = columns[field]
                 return row[position] if position < len(row) else None
 
-            subline = cell("SUBLN_CD")
-            if not isinstance(subline, str) or subline.strip().upper() != "AUT":
+            business_segment = cell("BUSINESS_SEGMENT_CD")
+            if not isinstance(business_segment, str) or business_segment.strip().upper() != "GLL":
                 continue
             auto_count += 1
             accounting_year = year(cell("AYR"), "AYR", row_number)
@@ -86,8 +86,10 @@ def read_claims(path, sheet_name):
             if loss < 0:
                 negative_incurred += 1
             if loss > 0:
+                gll_line = cell("GLL_LINE")
+                gll_line = gll_line.strip().upper() if isinstance(gll_line, str) else ""
                 incurred.append({"year": year(cell("RE_TRTY_YR"), "RE_TRTY_YR", row_number),
-                                 "loss": loss})
+                                 "loss": loss, "gll_line": gll_line})
             status = cell("CLM_STS")
             if not isinstance(status, str) or not status.strip():
                 raise ValueError(f"Row {row_number}: CLM_STS is missing.")
@@ -96,11 +98,13 @@ def read_claims(path, sheet_name):
                 if paid_loss < 0:
                     negative_paid += 1
                 if paid_loss > 0:
+                    gll_line = cell("GLL_LINE")
+                    gll_line = gll_line.strip().upper() if isinstance(gll_line, str) else ""
                     paid.append({"py": year(cell("RE_TRTY_YR"), "RE_TRTY_YR", row_number),
                                  "occ": year(cell("OCC_YR"), "OCC_YR", row_number),
-                                 "loss": paid_loss})
+                                 "loss": paid_loss, "gll_line": gll_line})
         if not auto_count:
-            raise ValueError("No rows with SUBLN_CD = AUT were found.")
+            raise ValueError("No rows with BUSINESS_SEGMENT_CD = GLL were found.")
         if len(periods) != 1:
             raise ValueError(f"Expected one accounting period among AUTO rows; found {sorted(periods)}.")
         if not incurred or not paid:
@@ -108,7 +112,22 @@ def read_claims(path, sheet_name):
         if negative_incurred or negative_paid:
             print(f"Warning: excluded {negative_incurred} negative incurred and "
                   f"{negative_paid} negative closed-paid amounts.", file=sys.stderr)
-        return incurred, paid, next(iter(periods))
+        # Group data by exposure code
+        incurred_by_gll = {}
+        paid_by_gll = {}
+        for claim in incurred:
+            gll_line = claim.get("gll_line", "")
+            if gll_line not in incurred_by_gll:
+                incurred_by_gll[gll_line] = []
+            incurred_by_gll[gll_line].append({k: v for k, v in claim.items() if k != "gll_line"})
+        
+        for claim in paid:
+            gll_line = claim.get("gll_line", "")
+            if gll_line not in paid_by_gll:
+                paid_by_gll[gll_line] = []
+            paid_by_gll[gll_line].append({k: v for k, v in claim.items() if k != "gll_line"})
+        
+        return incurred_by_gll, paid_by_gll, next(iter(periods))
     finally:
         workbook.close()
 
@@ -164,22 +183,72 @@ def json_for_script(value):
     return json.dumps(value, ensure_ascii=True, separators=(",", ":"), allow_nan=False).replace("<", "\\u003c")
 
 
-def render_dashboard(source, sheet, incurred, paid, period):
+def render_dashboard(source, sheet, incurred_by_gll, paid_by_gll, period):
     accounting_year, accounting_month = period
-    incurred_view, incurred_bounds = viewpoint("Incurred severity | PY", incurred, accounting_year)
-    paid_py, _ = viewpoint("Paid severity | PY",
-                           [{"year": c["py"], "loss": c["loss"]} for c in paid], accounting_year)
-    paid_occ, _ = viewpoint("Paid severity | OccurrenceYear",
-                            [{"year": c["occ"], "loss": c["loss"]} for c in paid], accounting_year)
-    data = {"incurred": incurred_view, "paidPY": paid_py, "paidOccurrence": paid_occ}
+    
+    # Build data for each exposure code
+    data_by_gll = {}
+    bounds_by_gll = {}
+    claims_by_gll = {}
+    
+    # Get all unique exposure codes, sorted
+    all_gll = set(incurred_by_gll.keys()) | set(paid_by_gll.keys())
+    sorted_gll = sorted(all_gll)
+    
+    for gll_line in sorted_gll:
+        incurred = incurred_by_gll.get(gll_line, [])
+        paid = paid_by_gll.get(gll_line, [])
+        
+        if not incurred or not paid:
+            continue
+        
+        incurred_view, incurred_bounds = viewpoint("Incurred severity | PY", incurred, accounting_year)
+        paid_py, _ = viewpoint("Paid severity | PY",
+                               [{"year": c["py"], "loss": c["loss"]} for c in paid], accounting_year)
+        paid_occ, _ = viewpoint("Paid severity | OccurrenceYear",
+                                [{"year": c["occ"], "loss": c["loss"]} for c in paid], accounting_year)
+        
+        data_by_gll[gll_line] = {
+            "incurred": incurred_view, "paidPY": paid_py, "paidOccurrence": paid_occ
+        }
+        bounds_by_gll[gll_line] = incurred_bounds
+        claims_by_gll[gll_line] = sorted(incurred, key=lambda c: (c["year"], c["loss"]))
+    
+    # Build expo_options with only exposure codes that have data
+    gll_options = ["ALL"] + sorted(data_by_gll.keys())
+    
+    # Build "ALL" data
+    all_incurred = []
+    all_paid = []
+    for incurred in incurred_by_gll.values():
+        all_incurred.extend(incurred)
+    for paid in paid_by_gll.values():
+        all_paid.extend(paid)
+    
+    if all_incurred and all_paid:
+        all_incurred_view, all_incurred_bounds = viewpoint("Incurred severity | PY", all_incurred, accounting_year)
+        all_paid_py, _ = viewpoint("Paid severity | PY",
+                                   [{"year": c["py"], "loss": c["loss"]} for c in all_paid], accounting_year)
+        all_paid_occ, _ = viewpoint("Paid severity | OccurrenceYear",
+                                    [{"year": c["occ"], "loss": c["loss"]} for c in all_paid], accounting_year)
+        
+        data_by_gll["ALL"] = {
+            "incurred": all_incurred_view, "paidPY": all_paid_py, "paidOccurrence": all_paid_occ
+        }
+        bounds_by_gll["ALL"] = all_incurred_bounds
+        claims_by_gll["ALL"] = sorted(all_incurred, key=lambda c: (c["year"], c["loss"]))
+    
+    # Prepare replacements
     replacements = {
-        "__DASHBOARD_DATA__": json_for_script(data),
-        "__INCURRED_BOX_DATA__": json_for_script(incurred_bounds),
-        "__INCURRED_CLAIM_DATA__": json_for_script(sorted(incurred, key=lambda c: (c["year"], c["loss"]))),
+        "__DASHBOARD_DATA__": json_for_script(data_by_gll),
+        "__INCURRED_BOX_DATA__": json_for_script(bounds_by_gll),
+        "__INCURRED_CLAIM_DATA__": json_for_script(claims_by_gll),
+        "__GLL_OPTIONS__": json_for_script(gll_options),
         "__ACCOUNTING_PERIOD__": f"{calendar.month_name[accounting_month]} {accounting_year}",
         "__SOURCE_FILE__": html.escape(Path(source).name),
         "__SOURCE_SHEET__": html.escape(sheet),
     }
+    
     text = TEMPLATE.read_text(encoding="utf-8")
     for marker, value in replacements.items():
         if text.count(marker) != 1:
@@ -231,17 +300,47 @@ def main(argv=None):
     if args.output.suffix.lower() not in {".html", ".htm"}:
         parser.error("Output must be an .html or .htm file.")
     try:
-        incurred, paid, period = read_claims(args.workbook, args.sheet)
-        output = render_dashboard(args.workbook, args.sheet, incurred, paid, period)
+        incurred_by_gll, paid_by_gll, period = read_claims(args.workbook, args.sheet)
+        output = render_dashboard(args.workbook, args.sheet, incurred_by_gll, paid_by_gll, period)
         write_output(args.output, output, args.force)
     except (OSError, ValueError, KeyError, zipfile.BadZipFile, InvalidFileException) as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 1
+    gll_counts = {gll: len(claims) for gll, claims in incurred_by_gll.items()}
+    total_incurred = sum(len(c) for c in incurred_by_gll.values())
+    total_paid = sum(len(c) for c in paid_by_gll.values())
     print(f"Created {args.output} for {period[0]}-{period[1]:02d}: "
-          f"{len(incurred)} positive-incurred and {len(paid)} closed positive-paid claims.")
+          f"{total_incurred} positive-incurred and {total_paid} closed positive-paid claims. "
+          f"Exposure codes: {gll_counts}")
     print("The HTML contains individual incurred amounts and policy years; restrict sharing.")
     return 0
 
 
 if __name__ == "__main__":
     sys.exit(main())
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
