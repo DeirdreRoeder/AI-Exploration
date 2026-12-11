@@ -292,7 +292,7 @@ select{padding:5px;margin-left:5px}.empty{padding:14px;background:#f1f5fa}.error
     if(id==='incurred') view.querySelector('.box-section').hidden=false;
     const start=view.querySelector('.start-year'),end=view.querySelector('.end-year');
     for(const input of [start,end]) {input.min=String(dataset.start);input.max=String(dataset.end);}
-    start.value=String(dataset.start);end.value=String(dataset.end);
+    start.value=String(Math.max(2006, dataset.start));end.value=String(Math.min(2026, dataset.end));
     start.setAttribute('aria-label',dataset.name+' start year');end.setAttribute('aria-label',dataset.name+' end year');
     const titles={'annual-title':'Annual mean and median','count-title':'Annual qualifying claim counts','trend-title':'Linear and exponential trends','cohort-title':'Five-year mean and median','band-title':'Distribution by loss band','percentile-title':'Severity percentiles'};
     Object.entries(titles).forEach(([cls,title])=>{view.querySelector('.'+cls).textContent=title+' | '+dataset.name;});
